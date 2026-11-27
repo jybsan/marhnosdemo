@@ -1,0 +1,412 @@
+// ============================================================
+// Sistema de Gestión de Activos TI — Prisma Schema
+// Stack: SQLite (demo) / PostgreSQL (producción)
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// MULTI-TENANT: Empresa / Organización
+// ============================================================
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  tradeName String?  @map("trade_name")
+  taxId     String?  @map("tax_id")
+  address   String?
+  phone     String?
+  email     String?
+  website   String?
+  logoUrl   String?  @map("logo_url")
+
+  responsibilityClause String? @map("responsibility_clause")
+
+  // Configuración AD/LDAP
+  adEnabled  Boolean @default(false) @map("ad_enabled")
+  adHost     String? @map("ad_host")
+  adPort     Int?    @map("ad_port") @default(389)
+  adBaseDn   String? @map("ad_base_dn")
+  adBindUser String? @map("ad_bind_user")
+  adBindPass String? @map("ad_bind_pass")
+  adUseSsl   Boolean @default(false) @map("ad_use_ssl")
+  adSyncSchedule String? @map("ad_sync_schedule")
+  adLastSync DateTime? @map("ad_last_sync")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  users       User[]
+  departments Department[]
+  locations   Location[]
+  assetTypes  AssetType[]
+  assets      Asset[]
+  employees   Employee[]
+  assignments Assignment[]
+  maintenanceRecords MaintenanceRecord[]
+  responsibilitySheets ResponsibilitySheet[]
+  auditLogs   AuditLog[]
+  customFields CustomFieldDefinition[]
+
+  @@map("companies")
+}
+
+// ============================================================
+// USUARIOS DEL SISTEMA
+// ============================================================
+
+model User {
+  id            String   @id @default(cuid())
+  companyId     String   @map("company_id")
+  email         String
+  passwordHash  String   @map("password_hash")
+  name          String
+  role          String   @default("VIEWER") // ADMIN, OPERATOR, VIEWER, EMPLOYEE
+  adUsername     String?  @map("ad_username")
+  adObjectGuid  String?  @map("ad_object_guid")
+  isActive      Boolean  @default(true) @map("is_active")
+  lastLogin     DateTime? @map("last_login")
+  avatarUrl     String?  @map("avatar_url")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company    Company    @relation(fields: [companyId], references: [id])
+  auditLogs  AuditLog[]
+
+  @@unique([companyId, email])
+  @@map("users")
+}
+
+// ============================================================
+// CATÁLOGOS
+// ============================================================
+
+model Department {
+  id        String  @id @default(cuid())
+  companyId String  @map("company_id")
+  name      String
+  code      String?
+  parentId  String? @map("parent_id")
+  managerId String? @map("manager_id")
+  adOu      String? @map("ad_ou")
+  isActive  Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company   Company      @relation(fields: [companyId], references: [id])
+  parent    Department?  @relation("DeptHierarchy", fields: [parentId], references: [id])
+  children  Department[] @relation("DeptHierarchy")
+  employees Employee[]
+
+  @@unique([companyId, name])
+  @@map("departments")
+}
+
+model Location {
+  id        String  @id @default(cuid())
+  companyId String  @map("company_id")
+  name      String
+  address   String?
+  floor     String?
+  area      String?
+  isActive  Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+  assets  Asset[]
+
+  @@unique([companyId, name])
+  @@map("locations")
+}
+
+model AssetType {
+  id        String  @id @default(cuid())
+  companyId String  @map("company_id")
+  name      String
+  icon      String?
+
+  trackProcessor Boolean @default(false) @map("track_processor")
+  trackRam       Boolean @default(false) @map("track_ram")
+  trackStorage   Boolean @default(false) @map("track_storage")
+  trackScreen    Boolean @default(false) @map("track_screen")
+  trackPrintType Boolean @default(false) @map("track_print_type")
+
+  isActive Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+  assets  Asset[]
+
+  @@unique([companyId, name])
+  @@map("asset_types")
+}
+
+// ============================================================
+// ACTIVOS
+// ============================================================
+
+model Asset {
+  id         String  @id @default(cuid())
+  companyId  String  @map("company_id")
+  assetTypeId String @map("asset_type_id")
+  locationId String? @map("location_id")
+
+  internalCode  String  @map("internal_code")
+  barcode       String?
+  serialNumber  String? @map("serial_number")
+
+  brand     String?
+  model     String?
+  name      String?
+
+  processor   String?
+  ramGb       Int?     @map("ram_gb")
+  storageGb   Int?     @map("storage_gb")
+  storageType String?  @map("storage_type")
+  screenSize  String?  @map("screen_size")
+  os          String?
+  printType   String?  @map("print_type")
+
+  purchaseDate     DateTime? @map("purchase_date")
+  purchasePrice    Float?    @map("purchase_price")
+  purchaseCurrency String    @default("GTQ") @map("purchase_currency")
+  invoiceNumber    String?   @map("invoice_number")
+  supplier         String?
+  warrantyStart    DateTime? @map("warranty_start")
+  warrantyEnd      DateTime? @map("warranty_end")
+  warrantyProvider String?   @map("warranty_provider")
+
+  status    String @default("AVAILABLE")  // AVAILABLE, ASSIGNED, IN_REPAIR, RETIRED, LOST, IN_TRANSIT
+  condition String @default("NEW")        // NEW, GOOD, FAIR, POOR, DAMAGED
+
+  notes    String?
+  photoUrl String? @map("photo_url")
+
+  adComputerName  String? @map("ad_computer_name")
+  adObjectGuid    String? @map("ad_object_guid")
+  ipAddress       String? @map("ip_address")
+  macAddress       String? @map("mac_address")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company    Company    @relation(fields: [companyId], references: [id])
+  assetType  AssetType  @relation(fields: [assetTypeId], references: [id])
+  location   Location?  @relation(fields: [locationId], references: [id])
+  assignments       Assignment[]
+  maintenanceRecords MaintenanceRecord[]
+  customFieldValues  CustomFieldValue[]
+
+  @@unique([companyId, internalCode])
+  @@map("assets")
+}
+
+// ============================================================
+// COLABORADORES
+// ============================================================
+
+model Employee {
+  id           String  @id @default(cuid())
+  companyId    String  @map("company_id")
+  departmentId String? @map("department_id")
+
+  employeeCode String  @map("employee_code")
+  firstName    String  @map("first_name")
+  lastName     String  @map("last_name")
+  dpiNumber    String? @map("dpi_number")
+  email        String?
+  phone        String?
+  position     String?
+
+  adUsername    String? @map("ad_username")
+  adObjectGuid String? @map("ad_object_guid")
+  adDn         String? @map("ad_dn")
+
+  isActive Boolean @default(true) @map("is_active")
+  hireDate DateTime? @map("hire_date")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company     Company      @relation(fields: [companyId], references: [id])
+  department  Department?  @relation(fields: [departmentId], references: [id])
+  assignments Assignment[]
+  responsibilitySheets ResponsibilitySheet[]
+
+  @@unique([companyId, employeeCode])
+  @@map("employees")
+}
+
+// ============================================================
+// ASIGNACIONES
+// ============================================================
+
+model Assignment {
+  id         String  @id @default(cuid())
+  companyId  String  @map("company_id")
+  assetId    String  @map("asset_id")
+  employeeId String  @map("employee_id")
+
+  assignedAt   DateTime  @default(now()) @map("assigned_at")
+  returnedAt   DateTime? @map("returned_at")
+  assignedBy   String?   @map("assigned_by")
+  returnedBy   String?   @map("returned_by")
+
+  assignNotes  String? @map("assign_notes")
+  returnNotes  String? @map("return_notes")
+
+  conditionOnAssign String? @map("condition_on_assign")
+  conditionOnReturn String? @map("condition_on_return")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company  Company  @relation(fields: [companyId], references: [id])
+  asset    Asset    @relation(fields: [assetId], references: [id])
+  employee Employee @relation(fields: [employeeId], references: [id])
+
+  @@map("assignments")
+}
+
+// ============================================================
+// HOJAS DE RESPONSABILIDAD
+// ============================================================
+
+model ResponsibilitySheet {
+  id         String @id @default(cuid())
+  companyId  String @map("company_id")
+  employeeId String @map("employee_id")
+
+  sheetNumber  String   @map("sheet_number")
+  generatedAt  DateTime @default(now()) @map("generated_at")
+  generatedBy  String?  @map("generated_by")
+
+  assetsSnapshot String @map("assets_snapshot") // JSON string
+  clauseText     String? @map("clause_text")
+  pdfUrl         String? @map("pdf_url")
+
+  signedAt      DateTime? @map("signed_at")
+  signatureUrl  String?   @map("signature_url")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  company  Company  @relation(fields: [companyId], references: [id])
+  employee Employee @relation(fields: [employeeId], references: [id])
+
+  @@map("responsibility_sheets")
+}
+
+// ============================================================
+// MANTENIMIENTO
+// ============================================================
+
+model MaintenanceRecord {
+  id        String  @id @default(cuid())
+  companyId String  @map("company_id")
+  assetId   String  @map("asset_id")
+
+  type         String  // PREVENTIVE, CORRECTIVE, UPGRADE, WARRANTY_REPAIR
+  description  String
+  technician   String?
+  supplier     String?
+  cost         Float?
+  currency     String   @default("GTQ")
+
+  scheduledDate DateTime? @map("scheduled_date")
+  startDate     DateTime? @map("start_date")
+  endDate       DateTime? @map("end_date")
+
+  findings     String?
+  resolution   String?
+
+  createdBy String? @map("created_by")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+  asset   Asset   @relation(fields: [assetId], references: [id])
+
+  @@map("maintenance_records")
+}
+
+// ============================================================
+// CAMPOS PERSONALIZADOS
+// ============================================================
+
+model CustomFieldDefinition {
+  id        String @id @default(cuid())
+  companyId String @map("company_id")
+  name      String
+  fieldType String @map("field_type") // TEXT, NUMBER, DATE, SELECT, BOOLEAN
+  options   String? // JSON string for SELECT options
+  isRequired Boolean @default(false) @map("is_required")
+  appliesToType String? @map("applies_to_type")
+  sortOrder Int @default(0) @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  company Company            @relation(fields: [companyId], references: [id])
+  values  CustomFieldValue[]
+
+  @@unique([companyId, name])
+  @@map("custom_field_definitions")
+}
+
+model CustomFieldValue {
+  id      String @id @default(cuid())
+  fieldId String @map("field_id")
+  assetId String @map("asset_id")
+  value   String
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  field CustomFieldDefinition @relation(fields: [fieldId], references: [id])
+  asset Asset                 @relation(fields: [assetId], references: [id])
+
+  @@unique([fieldId, assetId])
+  @@map("custom_field_values")
+}
+
+// ============================================================
+// AUDITORÍA
+// ============================================================
+
+model AuditLog {
+  id        String  @id @default(cuid())
+  companyId String  @map("company_id")
+  userId    String? @map("user_id")
+
+  action      String  // CREATE, UPDATE, DELETE, ASSIGN, UNASSIGN, STATUS_CHANGE, IMPORT, EXPORT, LOGIN, AD_SYNC
+  entityType  String  @map("entity_type")
+  entityId    String? @map("entity_id")
+  description String?
+
+  oldValues String? @map("old_values") // JSON string
+  newValues String? @map("new_values") // JSON string
+
+  ipAddress String? @map("ip_address")
+  userAgent String? @map("user_agent")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+  user    User?   @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
